@@ -154,7 +154,9 @@ whether to start it again when the session comes back:
 - `$XDG_CONFIG_HOME/pj/programs` lists program names, one per line, with `#` for
   comments. A listed program is started again with its full command line.
 - An executable `$XDG_CONFIG_HOME/pj/resume/NAME` gets the PID of program `NAME` and
-  prints the command to run instead. See [examples/resume/omp](examples/resume/omp).
+  prints the command to run instead. The examples reopen an nvim session with
+  [examples/resume/nvim](examples/resume/nvim) and an omp conversation with
+  [examples/resume/omp](examples/resume/omp).
 
 ## Tests
 

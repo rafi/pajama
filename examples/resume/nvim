@@ -1,0 +1,16 @@
+#!/bin/sh
+# Copy to ~/.config/pj/resume/nvim. pj runs it with the PID of an nvim being saved, and
+# types what it prints into the pane when the session comes back.
+# nvim reopens the Session.vim of the folder it ran in, as :mksession writes it. The pane
+# comes back in that folder, so the file is named without its path.
+# Linux shows a process's folder under /proc, where lsof is often not installed.
+if [ -d "/proc/$1" ]; then
+	dir=$(readlink "/proc/$1/cwd")
+else
+	dir=$(lsof -a -p "$1" -d cwd -Fn 2>/dev/null | sed -n 's/^n//p')
+fi
+if [ -n "$dir" ] && [ -f "$dir/Session.vim" ]; then
+	echo 'nvim -S Session.vim'
+else
+	echo nvim
+fi

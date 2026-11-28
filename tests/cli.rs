@@ -255,7 +255,15 @@ impl Fx {
     /// a busy machine, and until then tmux reports the server's folder.
     fn settled(&self, target: &str, ok: impl Fn(&str) -> bool) -> bool {
         for _ in 0..100 {
-            let paths = self.tmux(&["list-panes", "-t", target, "-F", "#{pane_current_path}"]);
+            // Without -u, tmux prints a tab in a folder as `_` outside a UTF-8 locale.
+            let paths = self.tmux(&[
+                "-u",
+                "list-panes",
+                "-t",
+                target,
+                "-F",
+                "#{pane_current_path}",
+            ]);
             if ok(&paths) {
                 return true;
             }
@@ -1122,18 +1130,52 @@ fn completions_list_projects_and_sessions() {
     assert_eq!(text(&fx.pj(&["--complete", "sessions"])).trim_end(), "app");
 }
 
+/// Installs the resume script `examples/resume/PROGRAM` and a fake PROGRAM, and returns
+/// the command that runs the fake in a pane. macOS kills a copied system binary, and uutils
+/// coreutils, as in Ubuntu 26.04, refuses to run under another name, so the fake is a link
+/// to bash. The `:` keeps bash from replacing itself with sleep, so it stays the process
+/// pj saves.
+fn fake_program(fx: &Fx, program: &str) -> String {
+    fs::create_dir_all(fx.p("config/pj/resume")).unwrap();
+    fs::copy(
+        format!("{}/examples/resume/{program}", env!("CARGO_MANIFEST_DIR")),
+        fx.p(&format!("config/pj/resume/{program}")),
+    )
+    .unwrap();
+    let fake = fx.p(&format!("bin/{program}"));
+    std::os::unix::fs::symlink("/bin/bash", &fake).unwrap();
+    // A login shell may reorder PATH, so the fake runs by its full path.
+    format!("{} -c 'sleep 300; :'", fake.display())
+}
+
+#[test]
+fn the_nvim_example_reopens_the_session_of_its_folder() {
+    let fx = Fx::new();
+    let root = fx.project("code/app");
+    fx.project("code/app/sub");
+    fs::write(fx.p("code/app/Session.vim"), "").unwrap();
+    let nvim = fake_program(&fx, "nvim");
+    fx.pj(&[&root]);
+    fx.run_in("=app:1", &nvim);
+    fx.run_in("=app:2", &format!("cd sub && {nvim}"));
+    fx.pj(&["save", "app"]);
+    let lines = layout_lines(&fx.layout(&root));
+    let command = |w: &str| {
+        lines
+            .iter()
+            .find(|f| f[0] == w)
+            .map(|f| f[5].clone())
+            .unwrap()
+    };
+    assert_eq!(command("1"), "nvim -S Session.vim");
+    assert_eq!(command("2"), "nvim");
+}
+
 #[test]
 fn the_omp_example_resumes_the_conversation_it_holds() {
     let fx = Fx::new();
     let root = fx.project("code/app");
-    fs::create_dir_all(fx.p("config/pj/resume")).unwrap();
-    fs::copy(
-        concat!(env!("CARGO_MANIFEST_DIR"), "/examples/resume/omp"),
-        fx.p("config/pj/resume/omp"),
-    )
-    .unwrap();
-    // A fake omp. macOS kills a copied sleep, so it is a link.
-    std::os::unix::fs::symlink("/bin/sleep", fx.p("bin/omp")).unwrap();
+    let omp = fake_program(&fx, "omp");
     let sessions = fx.p("home/.omp/agent/sessions/-app");
     fs::create_dir_all(sessions.join("s1")).unwrap();
     fs::write(sessions.join("s1.jsonl"), "").unwrap();
@@ -1141,10 +1183,8 @@ fn the_omp_example_resumes_the_conversation_it_holds() {
     let file = sessions.join("s1.jsonl").display().to_string();
     let sub = sessions.join("s1/sub.jsonl").display().to_string();
     fx.pj(&[&root]);
-    // A login shell may reorder PATH, so the fake omp runs by its full path.
-    let omp = fx.s("bin/omp");
-    fx.run_in("=app:1", &format!("{omp} 300 3>>{file} 4>>{sub}"));
-    fx.run_in("=app:2", &format!("{omp} 300"));
+    fx.run_in("=app:1", &format!("{omp} 3>>{file} 4>>{sub}"));
+    fx.run_in("=app:2", &omp);
     fx.pj(&["save", "app"]);
     let lines = layout_lines(&fx.layout(&root));
     let command = |w: &str| {
