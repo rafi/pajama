@@ -621,6 +621,9 @@ fn saving_an_unchanged_layout_leaves_the_file_alone() {
     let fx = Fx::new();
     let root = fx.project("code/app");
     fx.pj(&[&root]);
+    for w in 0..3 {
+        assert!(fx.settled(&format!("=app:{w}"), |paths| paths == root));
+    }
     let inode = || fs::metadata(fx.layout(&root)).unwrap().ino();
     fx.pj(&["save", "app"]);
     let first = inode();
