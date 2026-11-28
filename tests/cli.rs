@@ -223,7 +223,7 @@ impl Fx {
     /// Waits until the pane's shell runs a program other than a copy of itself.
     fn wait_child(&self, pane: &str) -> bool {
         let pid = self.tmux(&["display", "-p", "-t", pane, "#{pane_pid}"]);
-        for _ in 0..30 {
+        for _ in 0..100 {
             let out = Command::new("pgrep").args(["-P", &pid]).output().unwrap();
             if let Some(child) = String::from_utf8_lossy(&out.stdout).lines().next() {
                 let args = Command::new("ps")
@@ -248,6 +248,21 @@ impl Fx {
         self.tmux(&["send-keys", "-t", pane, "-l", "--", cmd]);
         self.tmux(&["send-keys", "-t", pane, "Enter"]);
         assert!(self.wait_child(pane), "nothing started in {pane}: {cmd}");
+    }
+
+    /// Waits until the folders of the panes in window TARGET, one per line, satisfy OK.
+    /// A new pane's process enters its folder only once it runs, which takes a while on
+    /// a busy machine, and until then tmux reports the server's folder.
+    fn settled(&self, target: &str, ok: impl Fn(&str) -> bool) -> bool {
+        for _ in 0..100 {
+            let paths = self.tmux(&["list-panes", "-t", target, "-F", "#{pane_current_path}"]);
+            if ok(&paths) {
+                return true;
+            }
+            sleep(Duration::from_millis(100));
+        }
+        eprintln!("panes of {target} never settled");
+        false
     }
 
     /// A PATH where tmux, ps and pgrep record each call in FILE before running.
@@ -566,6 +581,7 @@ fn saving_records_programs_without_ps() {
     // Tabs reach a layout only through a folder, since tmux rejects them in window names.
     let tab = fx.project("code/app/t\tab");
     fx.tmux(&["split-window", "-d", "-t", "=app:0", "-c", &tab]);
+    assert!(fx.settled("=app:0", |paths| paths.contains(&tab)));
 
     let path = fx.recording_path("calls");
     let out = fx
@@ -619,14 +635,8 @@ fn a_saved_layout_comes_back() {
     )
     .unwrap();
     fx.pj(&[&root]);
-    let panes = fx.tmux(&[
-        "list-panes",
-        "-t",
-        "=app:0",
-        "-F",
-        "#{pane_index} #{pane_current_path}",
-    ]);
-    assert_eq!(panes, format!("0 {root}/a\n1 {root}/b\n2 {root}/c"));
+    let want = format!("{root}/a\n{root}/b\n{root}/c");
+    assert!(fx.settled("=app:0", |paths| paths == want));
     // Splits make the newest pane active, so the saved active pane is selected again.
     assert_eq!(
         fx.tmux(&["display", "-p", "-t", "=app:0", "#{pane_index}"]),
@@ -1075,6 +1085,7 @@ fn previewing_a_session_pj_did_not_create_asks_tmux_nothing() {
     let p = fx.project("code/p");
     fx.pj(&[&p]);
     fx.tmux(&["new-session", "-d", "-s", "other", "-c", &repo]);
+    assert!(fx.settled("=other:", |paths| paths == repo));
     fx.pj_tty(Some("p"), &[("FAKE_FZF_STATUS", "130")], &[]);
 
     // fzf puts each {N} field of the row into the preview command, quoted for the shell.
